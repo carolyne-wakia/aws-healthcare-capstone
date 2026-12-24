@@ -94,4 +94,28 @@ AWS: private versioned S3 bucket, Lambda-generated presigned upload
 URLs via API Gateway, least-privilege IAM scoped to one prefix,
 CloudWatch error alarm with SNS alerting; documented BAA/encryption/
 audit design considerations (synthetic data only)."
+## Version 2 — Authenticated, event-driven intake
+
+Version 2 extends the capstone from an open upload endpoint to an authenticated, event-driven pipeline. Synthetic data only.
+
+### What was added
+
+- **Amazon Cognito user pool** with email sign-in and self-registration disabled; only admin-created users can sign in.
+- **API Gateway JWT authorizer** on `GET /upload-url`, validating tokens issued by the Cognito user pool for the registered app client.
+- **S3 event notification** on the `incoming/` prefix sending ObjectCreated events to Amazon SQS.
+- **SQS queue with dead-letter queue**: messages that fail processing three times are moved to the DLQ for inspection instead of being lost.
+- **Processor Lambda** (`processor_function.py`) triggered by SQS. It logs event metadata only (bucket, key, size, event time) and never opens the uploaded file. Its IAM role can consume from the queue and write logs — it has no S3 permission at all.
+- **CloudWatch alarms** on processor errors and DLQ depth, notifying through SNS email.
+
+### Verified behavior
+
+- Request without a token: **401 Unauthorized**.
+- Request with a valid Cognito ID token: **200**, presigned upload URL returned, file uploaded to `incoming/`.
+- Upload event flowed S3 → SQS → processor Lambda; CloudWatch Logs show the `intake_received` entry with bucket, key, size, and event time.
+
+### Design notes
+
+- Least privilege throughout: the upload Lambda can only sign uploads to `incoming/`; the processor can only read queue messages and write logs.
+- The queue decouples upload from processing, so a processor failure retries safely and eventually lands in the DLQ rather than dropping the event.
+- No tokens, passwords, presigned URLs, or account IDs are stored in this repository.
 
